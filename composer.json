@@ -1,9 +1,15 @@
 {
     "name": "a2a-forge/core",
-    "description": "Framework-independent PHP core for the Agent2Agent (A2A) protocol: native protocol types, task lifecycle, execution contracts, and pluggable task persistence — with zero PSR or framework dependencies.",
+    "description": "Framework-independent PHP core for the Agent2Agent (A2A) protocol: native protocol types, task lifecycle, execution contracts, and pluggable task persistence \u2014 with zero PSR or framework dependencies.",
     "type": "library",
     "license": "MIT",
-    "keywords": ["a2a", "agent2agent", "ai-agents", "protocol", "sdk"],
+    "keywords": [
+        "a2a",
+        "agent2agent",
+        "ai-agents",
+        "protocol",
+        "sdk"
+    ],
     "authors": [
         {
             "name": "A2A Forge contributors"
