@@ -47,7 +47,7 @@ final readonly class TaskExecutionService
             return [$existing, false];
         }
 
-        $taskId   = $request->taskId ?? A2aMessage::newId();
+        $taskId   = $request->taskId ?? Message::newId();
         $metadata = $request->metadata;
         if ($this->listener !== null) {
             // prepareMetadata is deliberately unguarded (E2 §9): it runs
@@ -59,7 +59,7 @@ final readonly class TaskExecutionService
         try {
             $this->tasks->create(
                 $taskId,
-                $request->message->contextId,
+                $request->message->contextId ?? Message::newId(),
                 $this->agentId,
                 $request->message->plainText(),
                 $messageId,
@@ -137,7 +137,7 @@ final readonly class TaskExecutionService
     private function executeFresh(TaskRecord $record, ExecutionRequest $request, ?ExecutionEventSink $events): ExecutionResult
     {
         $request = new ExecutionRequest(
-            $request->message,
+            Message::text($request->message->plainText(), $record->contextId, $request->message->messageId),
             $record->taskId,
             $request->acceptedOutputModes,
             $request->blocking,
@@ -145,8 +145,8 @@ final readonly class TaskExecutionService
         );
 
         $record = $this->tasks->get($record->taskId);
-        if ($record->state === A2aTaskState::Submitted) {
-            $record = $this->transition($record->taskId, A2aTaskState::Working);
+        if ($record->state === TaskState::Submitted) {
+            $record = $this->transition($record->taskId, TaskState::Working);
         }
 
         $sink = new ForwardingEventSink($this->tasks, $record, $events, $this->listener, $this->failureHandler);
@@ -181,7 +181,7 @@ final readonly class TaskExecutionService
         $this->assertOwnsRecord($record);
 
         if ($this->tasks->isCancelRequested($record->taskId)) {
-            return $this->transition($record->taskId, A2aTaskState::Canceled);
+            return $this->transition($record->taskId, TaskState::Canceled);
         }
 
         if ($record->state->isTerminal()) {
@@ -204,7 +204,7 @@ final readonly class TaskExecutionService
         $this->assertOwnsRecord($record);
 
         if ($this->tasks->isCancelRequested($record->taskId)) {
-            return $this->transition($record->taskId, A2aTaskState::Canceled);
+            return $this->transition($record->taskId, TaskState::Canceled);
         }
 
         if ($record->state->isTerminal()) {
@@ -212,7 +212,7 @@ final readonly class TaskExecutionService
         }
 
         if (! $this->executor instanceof ResumableAgentExecutorInterface) {
-            return $this->transition($record->taskId, A2aTaskState::Failed, '', 'Executor does not support resume');
+            return $this->transition($record->taskId, TaskState::Failed, '', 'Executor does not support resume');
         }
 
         $sink = new ForwardingEventSink($this->tasks, $record, $events, $this->listener, $this->failureHandler);
@@ -241,7 +241,7 @@ final readonly class TaskExecutionService
         $before = $this->tasks->get($taskId)->state;
         $record = $this->tasks->requestCancel($taskId);
 
-        if ($record->state === A2aTaskState::Canceled && $before !== A2aTaskState::Canceled) {
+        if ($record->state === TaskState::Canceled && $before !== TaskState::Canceled) {
             $this->notifyTransition($record);
         }
 
@@ -261,13 +261,13 @@ final readonly class TaskExecutionService
     private function finishWithResult(TaskRecord $record, ExecutionResult $result): TaskRecord
     {
         if ($this->tasks->isCancelRequested($record->taskId)) {
-            return $this->transition($record->taskId, A2aTaskState::Canceled);
+            return $this->transition($record->taskId, TaskState::Canceled);
         }
 
         $current = $this->tasks->get($record->taskId);
         $target  = $result->state;
 
-        if ($target === A2aTaskState::Unspecified || $target === A2aTaskState::Submitted) {
+        if ($target === TaskState::Unspecified || $target === TaskState::Submitted) {
             return $this->failInvalidResult(
                 $current,
                 $target,
@@ -275,7 +275,7 @@ final readonly class TaskExecutionService
             );
         }
 
-        if ($target === A2aTaskState::Rejected && $current->state !== A2aTaskState::Submitted) {
+        if ($target === TaskState::Rejected && $current->state !== TaskState::Submitted) {
             return $this->failInvalidResult(
                 $current,
                 $target,
@@ -294,7 +294,7 @@ final readonly class TaskExecutionService
         }
 
         $legal = $current->state->canTransitionTo($target)
-            || $current->state->canTransitionTo(A2aTaskState::Working);
+            || $current->state->canTransitionTo(TaskState::Working);
 
         if (! $legal) {
             $this->diagnose($record->taskId, 'state_transition_rejected', [
@@ -305,7 +305,7 @@ final readonly class TaskExecutionService
 
             return $this->transition(
                 $record->taskId,
-                A2aTaskState::Failed,
+                TaskState::Failed,
                 '',
                 'Agent result cannot be applied: ' . $current->state->value . ' -> ' . $target->value,
             );
@@ -317,7 +317,7 @@ final readonly class TaskExecutionService
         return $saved;
     }
 
-    private function failInvalidResult(TaskRecord $current, A2aTaskState $target, string $error): TaskRecord
+    private function failInvalidResult(TaskRecord $current, TaskState $target, string $error): TaskRecord
     {
         $this->diagnose($current->taskId, 'executor_result_invalid', [
             'from'   => $current->state->value,
@@ -325,7 +325,7 @@ final readonly class TaskExecutionService
             'reason' => $error,
         ]);
 
-        return $this->transition($current->taskId, A2aTaskState::Failed, '', $error);
+        return $this->transition($current->taskId, TaskState::Failed, '', $error);
     }
 
     /**
@@ -337,7 +337,7 @@ final readonly class TaskExecutionService
     private function failAfterThrow(string $taskId, string $message): TaskRecord
     {
         if ($this->tasks->isCancelRequested($taskId)) {
-            return $this->transition($taskId, A2aTaskState::Canceled);
+            return $this->transition($taskId, TaskState::Canceled);
         }
 
         $record = $this->tasks->get($taskId);
@@ -345,13 +345,13 @@ final readonly class TaskExecutionService
             $taskId,
             $record->contextId,
             ExecutionEventType::StateChanged,
-            state: A2aTaskState::Failed,
+            state: TaskState::Failed,
         ));
 
-        return $this->transition($taskId, A2aTaskState::Failed, '', $message);
+        return $this->transition($taskId, TaskState::Failed, '', $message);
     }
 
-    private function transition(string $taskId, A2aTaskState $next, string $text = '', ?string $error = null): TaskRecord
+    private function transition(string $taskId, TaskState $next, string $text = '', ?string $error = null): TaskRecord
     {
         $record = $this->tasks->transition($taskId, $next, $text, $error);
         $this->notifyTransition($record);
@@ -428,14 +428,14 @@ final readonly class TaskExecutionService
      */
     private function resultFromRecord(TaskRecord $record): ExecutionResult
     {
-        $metadata = $record->metadata;
+        $metadata = self::toArray($record->metadata);
         unset($metadata['attempts']);
 
         return new ExecutionResult(
             $record->taskId,
             $record->contextId,
             $record->state,
-            messages: $record->text !== '' ? [A2aMessage::text($record->text, $record->contextId)] : [],
+            messages: $record->text !== '' ? [Message::text($record->text, $record->contextId)] : [],
             artifacts: $record->artifacts,
             error: $record->error !== null ? A2aError::internalError($record->error) : null,
             metadata: $metadata,
@@ -445,9 +445,9 @@ final readonly class TaskExecutionService
     private function requestFromRecord(TaskRecord $record): ExecutionRequest
     {
         return new ExecutionRequest(
-            A2aMessage::text($record->input, $record->contextId, $record->messageId),
+            Message::text($record->input, $record->contextId, $record->messageId),
             $record->taskId,
-            metadata: $record->metadata,
+            metadata: self::toArray($record->metadata),
         );
     }
 
@@ -457,9 +457,20 @@ final readonly class TaskExecutionService
             $record->taskId,
             $record->contextId,
             $record->state,
-            messages: $record->text !== '' ? [A2aMessage::text($record->text, $record->contextId)] : [],
+            messages: $record->text !== '' ? [Message::text($record->text, $record->contextId)] : [],
             error: $record->error !== null ? A2aError::internalError($record->error) : null,
-            metadata: $record->metadata,
+            metadata: self::toArray($record->metadata),
         );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function toArray(mixed $metadata): array
+    {
+        if ($metadata instanceof \stdClass) {
+            return get_object_vars($metadata);
+        }
+        return is_array($metadata) ? $metadata : [];
     }
 }

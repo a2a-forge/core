@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace A2aForge\Core;
 
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\TaskState;
 use A2aForge\Core\ExecutionEvent;
 use A2aForge\Core\ExecutionEventSink;
 use A2aForge\Core\TaskExecutionService;
@@ -126,9 +126,9 @@ final readonly class TaskWorker
             }
         };
 
-        $finished = $record->state === A2aTaskState::Working
+        $finished = $record->state === TaskState::Working
             && $this->resumable
-            && isset($record->metadata['resume_messages'])
+            && (is_array($record->metadata) && isset($record->metadata['resume_messages']))
             ? $this->service->resumeRecord($record, $sink)
             : $this->service->executeRecord($record, $sink);
 

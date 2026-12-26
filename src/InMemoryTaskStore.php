@@ -7,7 +7,7 @@ namespace A2aForge\Core;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use A2aForge\Core\A2aError;
-use A2aForge\Core\A2aTaskState;
+use A2aForge\Core\TaskState;
 use A2aForge\Core\ExecutionEvent;
 use A2aForge\Core\ExecutionEventType;
 use A2aForge\Core\ExecutionResult;
@@ -62,7 +62,7 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
         $this->insert(new TaskRecord(
             taskId: $taskId,
             contextId: $contextId,
-            state: A2aTaskState::Submitted,
+            state: TaskState::Submitted,
             agentId: $agentId,
             input: $input,
             messageId: $messageId,
@@ -135,7 +135,7 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
                 error: $result->error?->getMessage(),
                 metadata: $result->metadata,
                 completedAt: $result->state->isTerminal() ? TaskRecord::now() : null,
-                artifacts: $result->artifacts,
+                artifacts: $result->artifacts ?? [],
             );
         } else {
             $current = $this->tasks[$result->taskId];
@@ -144,9 +144,12 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
             }
 
             // E2 §1: merge the result metadata delta into the record on save.
+            $currentArray = self::metadataToArray($current->metadata);
+            $resultArray  = self::metadataToArray($result->metadata);
+            $mergedMetadata = array_merge($currentArray, $resultArray);
             $record = $current
                 ->advanceTo($result->state, $result->text(), $result->error?->getMessage())
-                ->with(metadata: array_merge($current->metadata, $result->metadata));
+                ->with(metadata: $mergedMetadata, artifacts: $result->artifacts !== [] ? $result->artifacts : $current->artifacts);
         }
 
         $this->tasks[$record->taskId] = $record;
@@ -170,7 +173,7 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
      * @throws A2aError
      */
     #[Override]
-    public function transition(string $taskId, A2aTaskState $next, string $text = '', ?string $error = null): TaskRecord
+    public function transition(string $taskId, TaskState $next, string $text = '', ?string $error = null): TaskRecord
     {
         $current = $this->get($taskId);
         $updated = $current->withState($next, $text, $error);
@@ -210,7 +213,7 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
         }
 
         if ($event->artifact !== null) {
-            $data['artifact'] = $event->artifact;
+            $data['artifact'] = \A2aForge\Core\ArtifactJsonCodec::encode($event->artifact);
             if ($event->artifactAppend) {
                 $data['artifactAppend'] = true;
             }
@@ -258,8 +261,8 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
         // Nothing has picked it up yet, so cancel outright; otherwise leave the
         // terminal transition to the worker, which may be mid-execution. The flag
         // rides along because withState() preserves unlisted fields.
-        $this->tasks[$taskId] = $current->state === A2aTaskState::Submitted
-            ? $flag->withState(A2aTaskState::Canceled)
+        $this->tasks[$taskId] = $current->state === TaskState::Submitted
+            ? $flag->withState(TaskState::Canceled)
             : $flag;
 
         return $this->tasks[$taskId];
@@ -361,12 +364,12 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
         $candidates = [];
 
         foreach ($this->tasks as $record) {
-            if ($record->state === A2aTaskState::Submitted) {
+            if ($record->state === TaskState::Submitted) {
                 $candidates[] = $record;
                 continue;
             }
 
-            if ($record->state !== A2aTaskState::Working) {
+            if ($record->state !== TaskState::Working) {
                 continue;
             }
 
@@ -390,7 +393,7 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
             ->format(TaskRecord::FORMAT);
 
         $claimed = $target->with(
-            state: A2aTaskState::Working,
+            state: TaskState::Working,
             workerId: $workerId,
             leaseExpiresAt: $leaseEnd,
             attempts: $target->attempts + 1,
@@ -461,5 +464,17 @@ final class InMemoryTaskStore implements TaskStoreInterface, TaskEventCursorRead
         $end = new DateTimeImmutable($leaseExpiresAt);
 
         return $end < new DateTimeImmutable();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function metadataToArray(mixed $metadata): array
+    {
+        if ($metadata instanceof \stdClass) {
+            return get_object_vars($metadata);
+        }
+
+        return is_array($metadata) ? $metadata : [];
     }
 }
